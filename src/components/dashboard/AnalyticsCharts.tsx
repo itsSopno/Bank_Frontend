@@ -13,7 +13,34 @@ import {
   CartesianGrid,
 } from "recharts";
 
-const COLORS = ["#FF5A1F", "#00E676", "#3B82F6", "#A855F7", "#F59E0B"];
+const ACCENT = "#FF5A1F";
+
+// The landing page shows amounts in taka (৳). Set this to "৳" if these amounts are taka too.
+const CURRENCY = "$";
+const money = (v: number | string) => `${CURRENCY}${Number(v).toLocaleString()}`;
+
+// One accent for the thing that leads, quiet neutral steps for the rest
+const MUTED = (percent: number) => `color-mix(in srgb, var(--text-muted) ${percent}%, transparent)`;
+const NEUTRAL_STEPS = [70, 50, 35, 25, 18].map(MUTED);
+
+/** The biggest slice gets the accent, the others get neutral steps in order of size */
+function sliceColors(data: { value: number }[]) {
+  const order = data.map((_, i) => i).sort((a, b) => data[b].value - data[a].value);
+  const colors: string[] = [];
+  order.forEach((idx, rank) => {
+    colors[idx] = rank === 0 ? ACCENT : NEUTRAL_STEPS[(rank - 1) % NEUTRAL_STEPS.length];
+  });
+  return colors;
+}
+
+const tooltipStyle = {
+  backgroundColor: "var(--bg-elevated)",
+  borderColor: "var(--border-subtle)",
+  borderRadius: "10px",
+  boxShadow: "none",
+  fontSize: "12px",
+};
+const tooltipItemStyle = { color: "var(--text-muted)" };
 
 export function DepositWithdrawalBarChart({
   deposits,
@@ -28,23 +55,16 @@ export function DepositWithdrawalBarChart({
   ];
 
   return (
-    <div className="rounded-3xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6">
-      <div className="mb-4 flex items-center justify-between">
-        <div>
-          <h3 className="text-base font-bold">Deposit vs Withdrawal</h3>
-          <p className="text-xs text-[var(--text-muted)]">
-            Completed liquidity comparison
-          </p>
-        </div>
-        <span className="rounded-full bg-[#00E676]/15 px-3 py-1 text-[11px] font-bold text-[#00E676]">
-          LIVE
-        </span>
+    <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6">
+      <div className="mb-4">
+        <h3 className="text-base font-medium">Deposits vs withdrawals</h3>
+        <p className="text-xs text-[var(--text-muted)]">Completed transactions</p>
       </div>
 
       <div className="h-56 w-full">
         <ResponsiveContainer width="100%" height="100%">
-          <BarChart data={data} barSize={46}>
-            <CartesianGrid strokeDasharray="3 3" stroke="rgba(156,163,175,0.15)" vertical={false} />
+          <BarChart data={data} barSize={48}>
+            <CartesianGrid stroke="var(--border-subtle)" vertical={false} />
             <XAxis
               dataKey="name"
               tick={{ fill: "var(--text-muted)", fontSize: 12 }}
@@ -52,23 +72,24 @@ export function DepositWithdrawalBarChart({
               tickLine={false}
             />
             <YAxis
-              tick={{ fill: "var(--text-muted)", fontSize: 11 }}
+              tick={{
+                fill: "var(--text-muted)",
+                fontSize: 12,
+                fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+              }}
               axisLine={false}
               tickLine={false}
-              tickFormatter={(v) => `$${Number(v).toLocaleString()}`}
+              tickFormatter={money}
             />
             <Tooltip
-              contentStyle={{
-                backgroundColor: "var(--bg-elevated)",
-                borderColor: "var(--border-subtle)",
-                borderRadius: "14px",
-                fontSize: "12px",
-              }}
-              formatter={(value) => [`$${Number(value).toLocaleString()}`, "Amount"]}
+              cursor={{ fill: "var(--bg-elevated)" }}
+              contentStyle={tooltipStyle}
+              itemStyle={tooltipItemStyle}
+              formatter={(value) => [money(Number(value)), "Amount"]}
             />
-            <Bar dataKey="amount" radius={[12, 12, 0, 0]}>
-              <Cell fill="#00E676" />
-              <Cell fill="#FF5A1F" />
+            <Bar dataKey="amount" radius={[4, 4, 0, 0]}>
+              <Cell fill={ACCENT} />
+              <Cell fill={MUTED(45)} />
             </Bar>
           </BarChart>
         </ResponsiveContainer>
@@ -86,19 +107,21 @@ export function DistributionPieChart({
   subtitle: string;
   data: { name: string; value: number }[];
 }) {
+  const colors = sliceColors(data);
+
   return (
-    <div className="rounded-3xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6">
-      <div className="mb-3">
-        <h3 className="text-base font-bold">{title}</h3>
+    <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6">
+      <div className="mb-4">
+        <h3 className="text-base font-medium">{title}</h3>
         <p className="text-xs text-[var(--text-muted)]">{subtitle}</p>
       </div>
 
       {data.length === 0 ? (
         <div className="flex h-52 items-center justify-center text-xs text-[var(--text-muted)]">
-          No data available yet.
+          No data yet
         </div>
       ) : (
-        <div className="flex flex-col sm:flex-row items-center gap-4">
+        <div className="flex flex-col items-center gap-4 sm:flex-row">
           <div className="h-52 w-full sm:w-1/2">
             <ResponsiveContainer width="100%" height="100%">
               <PieChart>
@@ -108,42 +131,31 @@ export function DistributionPieChart({
                   nameKey="name"
                   cx="50%"
                   cy="50%"
-                  innerRadius={45}
-                  outerRadius={75}
+                  innerRadius={44}
+                  outerRadius={76}
                   paddingAngle={4}
+                  stroke="none"
                 >
                   {data.map((_, idx) => (
-                    <Cell key={idx} fill={COLORS[idx % COLORS.length]} />
+                    <Cell key={idx} fill={colors[idx]} />
                   ))}
                 </Pie>
-                <Tooltip
-                  contentStyle={{
-                    backgroundColor: "var(--bg-elevated)",
-                    borderColor: "var(--border-subtle)",
-                    borderRadius: "14px",
-                    fontSize: "12px",
-                  }}
-                />
+                <Tooltip contentStyle={tooltipStyle} itemStyle={tooltipItemStyle} />
               </PieChart>
             </ResponsiveContainer>
           </div>
 
-          <div className="w-full sm:w-1/2 space-y-2">
+          <div className="w-full space-y-2 sm:w-1/2">
             {data.map((item, idx) => (
               <div
                 key={item.name}
-                className="flex items-center justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs"
+                className="flex items-center justify-between rounded-[10px] border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs"
               >
                 <div className="flex items-center gap-2">
-                  <span
-                    className="h-2.5 w-2.5 rounded-full"
-                    style={{ backgroundColor: COLORS[idx % COLORS.length] }}
-                  />
-                  <span className="font-semibold capitalize">
-                    {item.name.replace("_", " ")}
-                  </span>
+                  <span className="h-2 w-2 rounded-full" style={{ backgroundColor: colors[idx] }} />
+                  <span className="font-medium capitalize">{item.name.replace(/_/g, " ")}</span>
                 </div>
-                <span className="font-bold">{item.value.toLocaleString()}</span>
+                <span className="font-medium tabular-nums">{item.value.toLocaleString()}</span>
               </div>
             ))}
           </div>
@@ -152,4 +164,3 @@ export function DistributionPieChart({
     </div>
   );
 }
-

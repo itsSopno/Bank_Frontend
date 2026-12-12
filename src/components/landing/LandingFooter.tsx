@@ -23,16 +23,16 @@ const footerLinks: Record<string, { label: string; href: string }[]> = {
     { label: "Press", href: "#" },
   ],
   Legal: [
-    { label: "Privacy Policy", href: "#" },
-    { label: "Terms of Service", href: "#" },
-    { label: "Cookie Policy", href: "#" },
+    { label: "Privacy policy", href: "#" },
+    { label: "Terms of service", href: "#" },
+    { label: "Cookie policy", href: "#" },
     { label: "Compliance", href: "#" },
   ],
   Support: [
-    { label: "Help Center", href: "#" },
-    { label: "Contact Us", href: "#" },
+    { label: "Help center", href: "#" },
+    { label: "Contact us", href: "#" },
     { label: "Status", href: "#" },
-    { label: "API Docs", href: "#" },
+    { label: "API docs", href: "#" },
   ],
 };
 
@@ -57,7 +57,7 @@ const socials = [
 /** Same monogram as the navbar */
 function Mark() {
   return (
-    <svg viewBox="0 0 32 32" className="h-9 w-9 transition-transform duration-300 group-hover:-rotate-6" aria-hidden>
+    <svg viewBox="0 0 32 32" className="h-9 w-9" aria-hidden>
       <rect width="32" height="32" rx="10" fill={ACCENT} />
       <path d="M10.5 22.5V9.5l11 13v-13" fill="none" stroke={INK} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
@@ -78,76 +78,85 @@ function LocalTime() {
     const id = setInterval(tick, 30_000);
     return () => clearInterval(id);
   }, []);
-  return <span>{time ? `Dhaka · ${time}` : "Dhaka"}</span>;
+  return <span className="tabular-nums">{time ? `Dhaka · ${time}` : "Dhaka"}</span>;
 }
 
 export default function LandingFooter() {
   const mounted = useIsMounted();
   const year = mounted ? new Date().getFullYear() : 2026;
 
+  const scrollToTop = () => {
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    window.scrollTo({ top: 0, behavior: reduce ? "auto" : "smooth" });
+  };
+
   return (
     <footer
-      className="relative overflow-hidden border-t px-6 pt-16 transition-colors duration-300 lg:px-8"
+      className="foot relative overflow-hidden border-t px-6 pt-16 transition-colors duration-300 lg:px-8"
       style={{ background: "var(--land-bg)", borderColor: "var(--land-border)" }}
     >
+      <style>{`
+        .foot { --ease: cubic-bezier(0.22, 1, 0.36, 1); }
+        .foot :focus-visible { outline: 2px solid ${ACCENT}; outline-offset: 2px; }
+
+        .foot-link { color: var(--land-text-muted); transition: color 150ms var(--ease); }
+        .foot-link:hover { color: var(--land-text); }
+
+        .foot-icon {
+          border-color: var(--land-border);
+          background: var(--land-surface);
+          color: var(--land-text-muted);
+          transition: border-color 150ms var(--ease), color 150ms var(--ease);
+        }
+        .foot-icon:hover { color: var(--land-text); border-color: color-mix(in srgb, var(--land-text) 30%, transparent); }
+      `}</style>
+
       <div className="relative z-10 mx-auto max-w-7xl">
         <div className="grid grid-cols-2 gap-x-8 gap-y-12 md:grid-cols-6">
           {/* Brand */}
           <div className="col-span-2 md:col-span-2">
-            <Link href="/" className="group flex w-fit items-center gap-2.5" aria-label="NovaBank home">
+            <Link href="/" className="flex w-fit items-center gap-2" aria-label="NovaBank home">
               <Mark />
-              <span className="text-[19px] tracking-tight" style={{ color: "var(--land-text)" }}>
-                Nova<span className="font-extrabold">Bank</span>
+              <span className="text-lg font-semibold leading-none" style={{ color: "var(--land-text)" }}>
+                NovaBank
               </span>
             </Link>
 
-            <p className="mt-5 max-w-xs text-[15px] leading-relaxed" style={{ color: "var(--land-text-muted)" }}>
-              Banking for Bangladesh that is fast, secure and doesn&apos;t make you read the fine print twice.
+            <p className="mt-5 max-w-xs text-sm leading-relaxed" style={{ color: "var(--land-text-muted)" }}>
+              Digital banking for Bangladesh: accounts, transfers and loans.
             </p>
 
             <div className="mt-6 flex items-center gap-2">
-              {socials.map(({ label, href, svg }) => (
-                <a
-                  key={label}
-                  href={href}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  aria-label={label}
-                  className="grid h-10 w-10 place-items-center rounded-full border transition hover:-translate-y-0.5 hover:border-[#FF5A1F] hover:text-[#FF5A1F] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
-                  style={{
-                    borderColor: "var(--land-border)",
-                    background: "var(--land-surface)",
-                    color: "var(--land-text-muted)",
-                    outlineColor: ACCENT,
-                  }}
-                >
-                  <svg viewBox="0 0 24 24" fill="currentColor" className="h-4 w-4" aria-hidden>
-                    {svg}
-                  </svg>
-                </a>
-              ))}
+              {socials.map(({ label, href, svg }) => {
+                const external = href.startsWith("http");
+                return (
+                  <a
+                    key={label}
+                    href={href}
+                    {...(external ? { target: "_blank", rel: "noopener noreferrer" } : {})}
+                    aria-label={label}
+                    className="foot-icon grid h-10 w-10 place-items-center rounded-[10px] border"
+                  >
+                    <svg viewBox="0 0 24 24" fill="currentColor" className="h-4 w-4" aria-hidden>
+                      {svg}
+                    </svg>
+                  </a>
+                );
+              })}
             </div>
           </div>
 
           {/* Link columns */}
           {Object.entries(footerLinks).map(([category, links]) => (
             <nav key={category} aria-label={category}>
-              <h4 className="mb-4 text-sm font-semibold" style={{ color: "var(--land-text)" }}>
+              <h4 className="mb-4 text-sm font-medium" style={{ color: "var(--land-text)" }}>
                 {category}
               </h4>
-              <ul className="space-y-2.5">
+              <ul className="space-y-3">
                 {links.map(({ label, href }) => (
                   <li key={label}>
-                    <a
-                      href={href}
-                      className="group/link relative inline-block text-sm transition-colors hover:text-[#FF5A1F]"
-                      style={{ color: "var(--land-text-muted)" }}
-                    >
+                    <a href={href} className="foot-link inline-block text-sm">
                       {label}
-                      <span
-                        className="absolute -bottom-0.5 left-0 h-px w-0 transition-all duration-300 group-hover/link:w-full"
-                        style={{ background: ACCENT }}
-                      />
                     </a>
                   </li>
                 ))}
@@ -161,29 +170,22 @@ export default function LandingFooter() {
           className="mt-16 flex flex-col items-start justify-between gap-4 border-t py-6 text-sm sm:flex-row sm:items-center"
           style={{ borderColor: "var(--land-border)", color: "var(--land-text-faint)" }}
         >
-          <p className="flex flex-wrap items-center gap-x-1.5">
-            © {year} NovaBank. Made by
-            Sinners Studio
-          </p>
+          <p>© {year} NovaBank. Made by Sinners Studio</p>
 
           <div className="flex items-center gap-5">
             <span className="flex items-center gap-2 text-xs">
-              <span className="relative flex h-2 w-2">
-                <span className="absolute inline-flex h-full w-full rounded-full bg-emerald-500 opacity-60 motion-safe:animate-ping" />
-                <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
-              </span>
+              <span className="h-2 w-2 rounded-full bg-[#16a34a]" aria-hidden />
               All systems operational
             </span>
             <span className="hidden text-xs sm:inline" suppressHydrationWarning>
               <LocalTime />
             </span>
             <button
-              onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
+              onClick={scrollToTop}
               aria-label="Back to top"
-              className="grid h-9 w-9 place-items-center rounded-full transition hover:-translate-y-0.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
-              style={{ background: ACCENT, color: INK, outlineColor: ACCENT }}
+              className="foot-icon grid h-10 w-10 place-items-center rounded-[10px] border"
             >
-              <ArrowUp className="h-4 w-4" />
+              <ArrowUp className="h-4 w-4" strokeWidth={1.5} />
             </button>
           </div>
         </div>
@@ -191,7 +193,7 @@ export default function LandingFooter() {
 
       {/* Oversized wordmark, cropped at the bottom edge */}
       <div
-        className="pointer-events-none relative -mb-[3.2vw] select-none text-center font-black leading-[0.8] tracking-tighter"
+        className="pointer-events-none relative -mb-[3.2vw] select-none text-center font-medium leading-[0.8] tracking-[-0.03em]"
         style={{ fontSize: "clamp(4rem, 19vw, 18rem)", color: "var(--land-text)", opacity: 0.06 }}
         aria-hidden
       >
