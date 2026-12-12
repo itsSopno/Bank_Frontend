@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { useGetMeQuery } from "@/store/api/bankingApi";
@@ -16,7 +16,12 @@ export default function DashboardShell({
 }) {
   const router = useRouter();
   const dispatch = useAppDispatch();
+  const [mounted, setMounted] = useState(false);
   const { isAuthenticated, isHydrated } = useAppSelector((state) => state.auth);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
 
   const { data: meData, isError, error } = useGetMeQuery(undefined, {
     skip: !isAuthenticated,
@@ -42,29 +47,40 @@ export default function DashboardShell({
     }
   }, [isHydrated, isAuthenticated, router]);
 
-  if (!isHydrated || !isAuthenticated) {
+  if (!mounted || !isHydrated || !isAuthenticated) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[var(--bg-canvas)]">
-        <div className="flex flex-col items-center gap-3">
-          <div className="h-10 w-10 animate-spin rounded-full border-4 border-[#FF5A1F] border-t-transparent" />
-          <p className="text-sm text-[var(--text-muted)]">
-            Securing Banking Session...
-          </p>
-        </div>
+      <div
+        role="status"
+        className="flex min-h-screen flex-col items-center justify-center gap-4 bg-[var(--bg-canvas)]"
+      >
+        <span
+          aria-hidden="true"
+          className="h-6 w-6 animate-spin rounded-full border-2 border-[var(--border-subtle)] border-t-[#FF5A1F] motion-reduce:animate-none"
+        />
+        <p className="text-sm text-[var(--text-muted)]">Checking your session…</p>
       </div>
     );
   }
 
   return (
     <div className="flex min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:rounded-[10px] focus:border focus:border-[#FF5A1F] focus:bg-[var(--bg-surface)] focus:px-4 focus:py-2 focus:text-sm"
+      >
+        Skip to content
+      </a>
       <Sidebar />
-      <div className="flex flex-1 flex-col min-w-0">
+      <div className="flex min-w-0 flex-1 flex-col">
         <TopHeader />
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1600px] w-full mx-auto">
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="mx-auto w-full max-w-[1600px] flex-1 p-4 outline-none sm:p-6 lg:p-8"
+        >
           {children}
         </main>
       </div>
     </div>
   );
 }
-
