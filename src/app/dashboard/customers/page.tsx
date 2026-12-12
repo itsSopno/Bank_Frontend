@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Search, ShieldBan, CheckCircle, Eye, UserPlus } from "lucide-react";
 import { useAppSelector } from "@/store/hooks";
+import { useIsMounted } from "@/hooks/useIsMounted";
 import {
   useGetAllCustomersQuery,
   useUpdateCustomerStatusMutation,
@@ -10,311 +11,322 @@ import {
   useRegisterMutation,
 } from "@/store/api/bankingApi";
 
+const focusRing =
+  "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FF5A1F]";
+
+const buttonBase = `inline-flex h-10 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-[10px] px-3 text-sm font-medium transition-colors duration-150 disabled:cursor-default disabled:opacity-60 ${focusRing}`;
+const primaryButton = `${buttonBase} bg-[#FF5A1F] text-[#1a0a04] hover:bg-[#e54e17]`;
+const quietButton = `${buttonBase} border border-[var(--border-subtle)] hover:border-[var(--text-muted)]`;
+
+const inputClass = `h-10 w-full rounded-[10px] border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 text-sm focus:border-[#FF5A1F] ${focusRing}`;
+const panelClass = "rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]";
+
+const emptyForm = {
+  name: "",
+  email: "",
+  password: "",
+  phone: "",
+  address: "",
+  transactionPin: "",
+};
+
+const fields: {
+  key: keyof typeof emptyForm;
+  label: string;
+  type: string;
+  required?: boolean;
+  minLength?: number;
+  maxLength?: number;
+  pattern?: string;
+}[] = [
+    { key: "name", label: "Full name", type: "text", required: true },
+    { key: "email", label: "Email address", type: "email", required: true },
+    { key: "phone", label: "Phone (optional)", type: "tel" },
+    { key: "address", label: "Address (optional)", type: "text" },
+    { key: "password", label: "Initial password", type: "password", required: true, minLength: 6 },
+    { key: "transactionPin", label: "4-digit PIN", type: "password", required: true, maxLength: 4, pattern: "\\d{4}" },
+  ];
+
+const money = (value: unknown) => `$${Number(value).toLocaleString("en-US")}`;
+
 export default function CustomersManagementPage() {
   const { user } = useAppSelector((state) => state.auth);
+  const { theme } = useAppSelector((state) => state.ui);
+  const mounted = useIsMounted();
+  const isDark = (mounted ? theme : "dark") === "dark";
   const isAdmin = user?.role === "admin";
+  const dangerText = isDark ? "text-red-400" : "text-red-700";
+  const successText = isDark ? "text-[#00E676]" : "text-green-700";
 
   const [search, setSearch] = useState("");
-  const [selectedCustomerId, setSelectedCustomerId] = useState<number | null>(
-    null
-  );
+  const [selectedCustomerId, setSelectedCustomerId] = useState<number | null>(null);
 
-  const { data, isLoading } = useGetAllCustomersQuery({
+  const { data, isLoading, isError, refetch } = useGetAllCustomersQuery({
     page: 1,
     limit: 30,
     search,
   });
 
-  const { data: detailsData } = useGetCustomerByIdQuery(
+  // currentData never shows the previously selected customer while the next one loads
+  const { currentData: details, isError: detailsFailed } = useGetCustomerByIdQuery(
     selectedCustomerId || 0,
     { skip: !selectedCustomerId }
   );
 
-  const [updateStatus] = useUpdateCustomerStatusMutation();
+  const [updateStatus, { isLoading: isUpdating }] = useUpdateCustomerStatusMutation();
   const [registerCustomer, { isLoading: isRegistering }] = useRegisterMutation();
   const [showRegister, setShowRegister] = useState(false);
-  const [regForm, setRegForm] = useState({
-    name: "",
-    email: "",
-    password: "Password123!",
-    phone: "",
-    address: "",
-    transactionPin: "1234",
-  });
-  const [regMsg, setRegMsg] = useState("");
+  const [regForm, setRegForm] = useState(emptyForm);
+  const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const customers = data?.customers || [];
+
+  const toggleRegister = () => {
+    setNotice(null);
+    setRegForm(emptyForm);
+    setShowRegister(!showRegister);
+  };
 
   const handleRegisterCustomer = async (e: React.FormEvent) => {
     e.preventDefault();
-    setRegMsg("");
+    setNotice(null);
     try {
       await registerCustomer({ ...regForm, role: "customer" }).unwrap();
       setShowRegister(false);
-      setRegForm({
-        name: "",
-        email: "",
-        password: "Password123!",
-        phone: "",
-        address: "",
-        transactionPin: "1234",
-      });
-      setRegMsg("New customer registered with default Savings Account!");
+      setRegForm(emptyForm);
+      setNotice({ ok: true, text: "Customer registered with a savings account." });
     } catch (err: any) {
-      setRegMsg(err?.data?.message || "Failed to register customer.");
+      setNotice({
+        ok: false,
+        text:
+          err?.data?.errors?.[0]?.message ||
+          err?.data?.message ||
+          "Couldn’t register the customer.",
+      });
     }
   };
+
+  const handleToggleStatus = async (id: number, status: string) => {
+    setNotice(null);
+    try {
+      await updateStatus({ id, status: status === "active" ? "blocked" : "active" }).unwrap();
+    } catch (err: any) {
+      setNotice({ ok: false, text: err?.data?.message || "Couldn’t change the customer’s status." });
+    }
+  };
+
+  const statusBadge = (status: string) => (
+    <span
+      className={`inline-flex items-center gap-2 text-xs capitalize ${status === "active" ? successText : dangerText
+        }`}
+    >
+      <span aria-hidden="true" className="h-2 w-2 rounded-full bg-current" />
+      {status}
+    </span>
+  );
+
+  const message = (text: string) => (
+    <tr>
+      <td colSpan={6} className="px-4 py-12 text-center text-[var(--text-muted)]">
+        {text}
+      </td>
+    </tr>
+  );
 
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h2 className="text-2xl font-bold">Customer Directory</h2>
-          <p className="text-sm text-[var(--text-muted)]">
-            Search customers, inspect account portfolios, and manage access
+          <h2 className="text-2xl font-semibold tracking-tight">Customers</h2>
+          <p className="mt-1 text-sm text-[var(--text-muted)]">
+            Find customers, view their accounts and manage access
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto">
+        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
           <div className="relative flex-1 sm:w-72">
-            <Search className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-muted)]" />
+            <Search
+              className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-muted)]"
+              strokeWidth={1.5}
+            />
             <input
-              type="text"
+              type="search"
+              aria-label="Search customers"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search by name, email or phone..."
-              className="w-full rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] py-2.5 pl-10 pr-4 text-xs focus:border-[#FF5A1F] focus:outline-none"
+              placeholder="Name, email or phone"
+              className={`${inputClass} pl-10`}
             />
           </div>
           <button
-            onClick={() => setShowRegister(!showRegister)}
-            className="flex items-center gap-2 rounded-2xl bg-[#FF5A1F] px-4 py-2.5 text-xs font-bold text-white shadow-lg shadow-[#FF5A1F]/25 hover:bg-[#e54e17] cursor-pointer"
+            type="button"
+            aria-expanded={showRegister}
+            onClick={toggleRegister}
+            className={showRegister ? quietButton : primaryButton}
           >
-            <UserPlus className="h-4 w-4" /> Register Customer
+            {!showRegister && <UserPlus className="h-4 w-4" strokeWidth={1.5} />}
+            {showRegister ? "Cancel" : "Register customer"}
           </button>
         </div>
       </div>
 
-      {regMsg && (
-        <div className="rounded-2xl border border-[#00E676]/40 bg-[#00E676]/10 p-3 text-xs font-semibold text-[#00E676]">
-          {regMsg}
-        </div>
+      {notice && (
+        <p
+          role={notice.ok ? "status" : "alert"}
+          className={`${panelClass} px-4 py-3 text-sm ${notice.ok ? successText : dangerText}`}
+        >
+          {notice.text}
+        </p>
       )}
 
       {showRegister && (
         <form
           onSubmit={handleRegisterCustomer}
-          className="grid grid-cols-1 gap-4 rounded-3xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 sm:grid-cols-3"
+          className={`${panelClass} grid grid-cols-1 gap-4 p-6 sm:grid-cols-2 lg:grid-cols-3`}
         >
-          <input
-            type="text"
-            required
-            placeholder="Full Name"
-            value={regForm.name}
-            onChange={(e) => setRegForm({ ...regForm, name: e.target.value })}
-            className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-sm"
-          />
-          <input
-            type="email"
-            required
-            placeholder="Email Address"
-            value={regForm.email}
-            onChange={(e) => setRegForm({ ...regForm, email: e.target.value })}
-            className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-sm"
-          />
-          <input
-            type="text"
-            placeholder="Phone Number"
-            value={regForm.phone}
-            onChange={(e) => setRegForm({ ...regForm, phone: e.target.value })}
-            className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-sm"
-          />
-          <input
-            type="text"
-            placeholder="Address"
-            value={regForm.address}
-            onChange={(e) => setRegForm({ ...regForm, address: e.target.value })}
-            className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-sm"
-          />
-          <input
-            type="password"
-            required
-            placeholder="Initial Password"
-            value={regForm.password}
-            onChange={(e) => setRegForm({ ...regForm, password: e.target.value })}
-            className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-sm"
-          />
-          <div className="flex gap-2">
-            <button
-              type="submit"
-              disabled={isRegistering}
-              className="flex-1 rounded-xl bg-[#00E676] px-4 py-2 text-xs font-bold text-black cursor-pointer"
-            >
-              {isRegistering ? "Creating..." : "Create Customer"}
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowRegister(false)}
-              className="rounded-xl border border-[var(--border-subtle)] px-4 py-2 text-xs"
-            >
-              Cancel
+          {fields.map(({ key, label, ...attributes }, i) => (
+            <label key={key} className="block text-sm text-[var(--text-muted)]">
+              <span className="mb-2 block">{label}</span>
+              <input
+                {...attributes}
+                autoFocus={i === 0}
+                autoComplete={attributes.type === "password" ? "new-password" : "off"}
+                inputMode={key === "transactionPin" ? "numeric" : undefined}
+                value={regForm[key]}
+                onChange={(e) => setRegForm({ ...regForm, [key]: e.target.value })}
+                className={`${inputClass} text-[var(--text-primary)]`}
+              />
+            </label>
+          ))}
+          <div className="sm:col-span-2 lg:col-span-3">
+            <button type="submit" disabled={isRegistering} className={primaryButton}>
+              {isRegistering ? "Creating…" : "Create customer"}
             </button>
           </div>
         </form>
       )}
 
-      {/* Customer Details Drawer / Card */}
-      {selectedCustomerId && detailsData?.customer && (
-        <div className="rounded-3xl border border-[#FF5A1F]/40 bg-[var(--bg-surface)] p-6 space-y-4">
-          <div className="flex items-center justify-between">
+      {selectedCustomerId && (
+        <section key={selectedCustomerId} className={`${panelClass} space-y-6 p-6`}>
+          <div className="flex items-start justify-between gap-4">
             <div>
-              <h3 className="text-lg font-bold">{detailsData.customer.name}</h3>
-              <p className="text-xs text-[var(--text-muted)]">
-                {detailsData.customer.email} • {detailsData.customer.phone || "No Phone"}
-              </p>
+              <h3 className="text-lg font-semibold">
+                {details?.customer.name ??
+                  (detailsFailed ? "Couldn’t load this customer" : "Loading customer…")}
+              </h3>
+              {details && (
+                <p className="text-sm text-[var(--text-muted)]">
+                  {details.customer.email} · {details.customer.phone || "No phone"}
+                </p>
+              )}
             </div>
-            <button
-              onClick={() => setSelectedCustomerId(null)}
-              className="rounded-xl border border-[var(--border-subtle)] px-3 py-1.5 text-xs font-semibold cursor-pointer"
-            >
+            <button type="button" autoFocus onClick={() => setSelectedCustomerId(null)} className={quietButton}>
               Close
             </button>
           </div>
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            {detailsData.accounts.map((acc) => (
-              <div
-                key={acc.id}
-                className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-4"
-              >
-                <p className="text-xs font-bold uppercase text-[#00E676]">
-                  {acc.accountType} • {acc.status}
-                </p>
-                <p className="mt-1 text-xl font-extrabold">
-                  ${Number(acc.balance).toLocaleString()}
-                </p>
-                <p className="text-[11px] font-mono text-[var(--text-muted)]">
-                  {acc.accountNumber}
-                </p>
-              </div>
-            ))}
-          </div>
-
-          {detailsData.recentTransactions?.length > 0 && (
-            <div>
-              <h4 className="mb-2 text-xs font-bold uppercase text-[var(--text-muted)]">
-                Recent Transaction History
-              </h4>
-              <div className="space-y-2 max-h-44 overflow-y-auto">
-                {detailsData.recentTransactions.map((t) => (
-                  <div
-                    key={t.id}
-                    className="flex items-center justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs"
-                  >
-                    <span className="font-mono font-bold">{t.transactionId}</span>
-                    <span className="capitalize text-[var(--text-muted)]">
-                      {t.transactionType.replace("_", " ")}
-                    </span>
-                    <span className="font-bold">${Number(t.amount).toLocaleString()}</span>
-                    <span className="rounded-full bg-[#FF5A1F]/15 px-2 py-0.5 text-[10px] font-bold text-[#FF5A1F] uppercase">
-                      {t.status}
-                    </span>
+          {details && (
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              {details.accounts.map((acc) => (
+                <div key={acc.id} className="rounded-[10px] bg-[var(--bg-elevated)] p-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm capitalize">{acc.accountType}</span>
+                    {statusBadge(acc.status)}
                   </div>
-                ))}
-              </div>
+                  <p className="mt-3 text-2xl font-medium tabular-nums tracking-tight">
+                    {money(acc.balance)}
+                  </p>
+                  <p className="mt-1 font-mono text-xs text-[var(--text-muted)]">{acc.accountNumber}</p>
+                </div>
+              ))}
             </div>
           )}
-        </div>
+
+          {details && details.recentTransactions?.length > 0 && (
+            <div>
+              <h4 className="mb-2 text-sm font-semibold">Recent transactions</h4>
+              <ul className="max-h-44 divide-y divide-[var(--border-subtle)] overflow-y-auto text-xs">
+                {details.recentTransactions.map((t) => (
+                  <li key={t.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
+                    <span className="font-mono">{t.transactionId}</span>
+                    <span className="capitalize text-[var(--text-muted)]">
+                      {t.transactionType.split("_").join(" ")}
+                    </span>
+                    <span className="font-medium tabular-nums">{money(t.amount)}</span>
+                    <span className="capitalize text-[var(--text-muted)]">{t.status}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </section>
       )}
 
-      {/* Customers Table */}
-      <div className="overflow-hidden rounded-3xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-muted)] uppercase">
+      <div className={`${panelClass} overflow-x-auto`}>
+        <table className="w-full text-left text-sm">
+          <thead className="border-b border-[var(--border-subtle)] text-xs text-[var(--text-muted)]">
+            <tr>
+              {["ID", "Name", "Email", "Status", "Joined"].map((heading) => (
+                <th key={heading} className="px-4 py-3 font-medium">{heading}</th>
+              ))}
+              <th className="px-4 py-3 text-right font-medium">Actions</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-[var(--border-subtle)]">
+            {isLoading ? (
+              message("Loading customers…")
+            ) : isError ? (
               <tr>
-                <th className="px-5 py-4 font-semibold">ID</th>
-                <th className="px-5 py-4 font-semibold">Customer Name</th>
-                <th className="px-5 py-4 font-semibold">Email</th>
-                <th className="px-5 py-4 font-semibold">Status</th>
-                <th className="px-5 py-4 font-semibold">Joined</th>
-                <th className="px-5 py-4 text-right font-semibold">Actions</th>
+                <td colSpan={6} className="px-4 py-12 text-center">
+                  <p role="alert" className={`mb-3 ${dangerText}`}>Couldn’t load customers.</p>
+                  <button type="button" onClick={() => refetch()} className={quietButton}>
+                    Try again
+                  </button>
+                </td>
               </tr>
-            </thead>
-            <tbody className="divide-y divide-[var(--border-subtle)]">
-              {isLoading ? (
-                <tr>
-                  <td colSpan={6} className="py-10 text-center">
-                    Loading customers...
+            ) : customers.length === 0 ? (
+              message(search ? `No customers match “${search}”` : "No customers yet")
+            ) : (
+              customers.map((c) => (
+                <tr key={c.id} className="transition-colors hover:bg-[var(--bg-elevated)]">
+                  <td className="px-4 py-3 font-mono text-xs text-[var(--text-muted)]">{c.id}</td>
+                  <td className="whitespace-nowrap px-4 py-3 font-medium">{c.name}</td>
+                  <td className="px-4 py-3 text-[var(--text-muted)]">{c.email}</td>
+                  <td className="px-4 py-3">{statusBadge(c.status)}</td>
+                  <td className="whitespace-nowrap px-4 py-3 tabular-nums text-[var(--text-muted)]">
+                    {new Date(c.createdAt).toLocaleDateString("en-GB", {
+                      day: "numeric",
+                      month: "short",
+                      year: "numeric",
+                    })}
                   </td>
-                </tr>
-              ) : (
-                customers.map((c) => (
-                  <tr
-                    key={c.id}
-                    className="hover:bg-[var(--bg-elevated)]/60 transition-colors"
-                  >
-                    <td className="px-5 py-3.5 font-mono">#{c.id}</td>
-                    <td className="px-5 py-3.5 font-bold">{c.name}</td>
-                    <td className="px-5 py-3.5 text-[var(--text-muted)]">
-                      {c.email}
-                    </td>
-                    <td className="px-5 py-3.5">
-                      <span
-                        className={`rounded-full px-3 py-1 text-[10px] font-bold uppercase ${
-                          c.status === "active"
-                            ? "bg-[#00E676]/15 text-[#00E676]"
-                            : "bg-red-500/15 text-red-500"
-                        }`}
-                      >
-                        {c.status}
-                      </span>
-                    </td>
-                    <td className="px-5 py-3.5 text-[var(--text-muted)]">
-                      {new Date(c.createdAt).toLocaleDateString()}
-                    </td>
-                    <td className="px-5 py-3.5 text-right space-x-2">
-                      <button
-                        onClick={() => setSelectedCustomerId(c.id)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] px-2.5 py-1 hover:border-[#FF5A1F] cursor-pointer"
-                      >
-                        <Eye className="h-3.5 w-3.5" /> Details
+                  <td className="px-4 py-3">
+                    <div className="flex justify-end gap-2">
+                      <button type="button" onClick={() => setSelectedCustomerId(c.id)} className={quietButton}>
+                        <Eye className="h-4 w-4" strokeWidth={1.5} /> Details
                       </button>
-
                       {isAdmin && (
                         <button
-                          onClick={() =>
-                            updateStatus({
-                              id: c.id,
-                              status:
-                                c.status === "active" ? "blocked" : "active",
-                            })
-                          }
-                          className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-semibold cursor-pointer ${
-                            c.status === "active"
-                              ? "bg-red-500/15 text-red-500 hover:bg-red-500 hover:text-white"
-                              : "bg-[#00E676]/15 text-[#00E676] hover:bg-[#00E676] hover:text-black"
-                          }`}
+                          type="button"
+                          disabled={isUpdating}
+                          onClick={() => handleToggleStatus(c.id, c.status)}
+                          className={`${quietButton} ${c.status === "active" ? dangerText : ""}`}
                         >
                           {c.status === "active" ? (
-                            <>
-                              <ShieldBan className="h-3.5 w-3.5" /> Block
-                            </>
+                            <ShieldBan className="h-4 w-4" strokeWidth={1.5} />
                           ) : (
-                            <>
-                              <CheckCircle className="h-3.5 w-3.5" /> Activate
-                            </>
+                            <CheckCircle className="h-4 w-4" strokeWidth={1.5} />
                           )}
+                          {c.status === "active" ? "Block" : "Activate"}
                         </button>
                       )}
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
+                    </div>
+                  </td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
       </div>
     </div>
   );
 }
-

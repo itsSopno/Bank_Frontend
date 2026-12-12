@@ -1,15 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import {
-  Wallet,
-  Download,
-  Lock,
-  Unlock,
-  Plus,
-  Sliders,
-} from "lucide-react";
+import { Download, Lock, Unlock, Plus, SlidersHorizontal } from "lucide-react";
 import { useAppSelector } from "@/store/hooks";
+import { useIsMounted } from "@/hooks/useIsMounted";
 import {
   useGetMyAccountsQuery,
   useGetAllAccountsQuery,
@@ -18,23 +12,46 @@ import {
   useUpdateAccountLimitsMutation,
 } from "@/store/api/bankingApi";
 
+const focusRing =
+  "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FF5A1F]";
+
+const buttonBase = `flex h-10 cursor-pointer items-center justify-center gap-2 rounded-[10px] px-3 text-sm font-medium transition-colors duration-150 disabled:cursor-default disabled:opacity-60 ${focusRing}`;
+const primaryButton = `${buttonBase} bg-[#FF5A1F] text-[#1a0a04] hover:bg-[#e54e17]`;
+const quietButton = `${buttonBase} border border-[var(--border-subtle)] hover:border-[var(--text-muted)]`;
+
+const inputClass = `h-10 w-full rounded-[10px] border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 text-sm focus:border-[#FF5A1F] ${focusRing}`;
+const labelClass = "mb-2 block text-sm text-[var(--text-muted)]";
+const formClass =
+  "grid grid-cols-1 items-end gap-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 sm:grid-cols-4";
+
+const money = (value: unknown, digits = 0) =>
+  `$${Number(value).toLocaleString("en-US", {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: 2,
+  })}`;
+
 export default function AccountsPage() {
   const { user, token } = useAppSelector((state) => state.auth);
+  const { theme } = useAppSelector((state) => state.ui);
+  const mounted = useIsMounted();
+  const isDark = (mounted ? theme : "dark") === "dark";
+  const dangerText = isDark ? "text-red-400" : "text-red-700";
+  const successText = isDark ? "text-[#00E676]" : "text-green-700";
+
   const isAdmin = user?.role === "admin";
   const isStaff = user?.role === "bank_staff";
   const isStaffOrAdmin = isAdmin || isStaff;
 
-  const { data: myAccData } = useGetMyAccountsQuery(undefined, {
-    skip: isStaffOrAdmin,
-  });
-  const { data: allAccData } = useGetAllAccountsQuery(
+  const myQuery = useGetMyAccountsQuery(undefined, { skip: isStaffOrAdmin });
+  const allQuery = useGetAllAccountsQuery(
     { page: 1, limit: 50 },
     { skip: !isStaffOrAdmin }
   );
+  const activeQuery = isStaffOrAdmin ? allQuery : myQuery;
 
-  const [createAccount] = useCreateAccountMutation();
-  const [updateStatus] = useUpdateAccountStatusMutation();
-  const [updateLimits] = useUpdateAccountLimitsMutation();
+  const [createAccount, { isLoading: isCreating }] = useCreateAccountMutation();
+  const [updateStatus, { isLoading: isUpdatingStatus }] = useUpdateAccountStatusMutation();
+  const [updateLimits, { isLoading: isSaving }] = useUpdateAccountLimitsMutation();
 
   const [showCreate, setShowCreate] = useState(false);
   const [newAccForm, setNewAccForm] = useState({
@@ -43,119 +60,151 @@ export default function AccountsPage() {
     initialDeposit: "0",
   });
 
-  const [editingLimitAccId, setEditingLimitAccId] = useState<number | null>(
-    null
-  );
+  const [editingLimitAccId, setEditingLimitAccId] = useState<number | null>(null);
   const [limitForm, setLimitForm] = useState({
     dailyTransferLimit: "50000",
     maxSingleTransactionLimit: "25000",
     minBalance: "500",
   });
 
-  const accounts = isStaffOrAdmin
-    ? allAccData?.accounts || []
-    : myAccData?.accounts || [];
+  // Where the last failure happened: "create", "limits" or an account id
+  const [error, setError] = useState<{ at: string | number; message: string } | null>(null);
+
+  const accounts = activeQuery.data?.accounts || [];
+  const editingAccount = accounts.find((a) => a.id === editingLimitAccId);
+
+  const fail = (at: string | number, err: any, fallback: string) =>
+    setError({ at, message: err?.data?.message || fallback });
+
+  const errorFor = (at: string | number) =>
+    error?.at === at && (
+      <p role="alert" className={`text-sm sm:col-span-4 ${dangerText}`}>
+        {error.message}
+      </p>
+    );
 
   const handleDownloadStatementCSV = async (accountId: number, accNum: string) => {
+    setError(null);
     const apiBase =
-      process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000/api";
-    const res = await fetch(
-      `${apiBase}/accounts/${accountId}/statement?format=csv`,
-      {
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
-      }
-    );
-    const blob = await res.blob();
-    const url = window.URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `statement-${accNum}.csv`;
-    a.click();
+      process.env.NEXT_PUBLIC_API_URL || "https://bank-backend-1-a7gc.onrender.com/api";
+    try {
+      const res = await fetch(`${apiBase}/accounts/${accountId}/statement?format=csv`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) throw new Error("Download failed");
+      const url = window.URL.createObjectURL(await res.blob());
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `statement-${accNum}.csv`;
+      a.click();
+      window.URL.revokeObjectURL(url);
+    } catch (err) {
+      fail(accountId, err, "Couldn’t download the statement. Try again.");
+    }
+  };
+
+  const handleToggleStatus = async (id: number, status: string) => {
+    setError(null);
+    try {
+      await updateStatus({
+        id,
+        status: status === "active" ? "frozen" : "active",
+      }).unwrap();
+    } catch (err) {
+      fail(id, err, "Couldn’t change the account status.");
+    }
   };
 
   const handleCreateAccount = async (e: React.FormEvent) => {
     e.preventDefault();
-    await createAccount({
-      userId: Number(newAccForm.userId),
-      accountType: newAccForm.accountType,
-      initialDeposit: Number(newAccForm.initialDeposit),
-    }).unwrap();
-    setShowCreate(false);
-    setNewAccForm({ userId: "", accountType: "savings", initialDeposit: "0" });
+    setError(null);
+    try {
+      await createAccount({
+        userId: Number(newAccForm.userId),
+        accountType: newAccForm.accountType,
+        initialDeposit: Number(newAccForm.initialDeposit),
+      }).unwrap();
+      setShowCreate(false);
+      setNewAccForm({ userId: "", accountType: "savings", initialDeposit: "0" });
+    } catch (err) {
+      fail("create", err, "Couldn’t create the account.");
+    }
   };
 
   const handleSaveLimits = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingLimitAccId) return;
-    await updateLimits({
-      id: editingLimitAccId,
-      dailyTransferLimit: Number(limitForm.dailyTransferLimit),
-      maxSingleTransactionLimit: Number(limitForm.maxSingleTransactionLimit),
-      minBalance: Number(limitForm.minBalance),
-    }).unwrap();
-    setEditingLimitAccId(null);
+    setError(null);
+    try {
+      await updateLimits({
+        id: editingLimitAccId,
+        dailyTransferLimit: Number(limitForm.dailyTransferLimit),
+        maxSingleTransactionLimit: Number(limitForm.maxSingleTransactionLimit),
+        minBalance: Number(limitForm.minBalance),
+      }).unwrap();
+      setEditingLimitAccId(null);
+    } catch (err) {
+      fail("limits", err, "Couldn’t save the limits.");
+    }
   };
+
+  const limitFields = [
+    { key: "dailyTransferLimit", label: "Daily transfer limit ($)" },
+    { key: "maxSingleTransactionLimit", label: "Single transaction limit ($)" },
+    { key: "minBalance", label: "Minimum balance ($)" },
+  ] as const;
 
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h2 className="text-2xl font-bold">
-            {isStaffOrAdmin ? "Bank Accounts Management" : "My Bank Accounts"}
+          <h2 className="text-2xl font-semibold tracking-tight">
+            {isStaffOrAdmin ? "Bank accounts" : "My accounts"}
           </h2>
-          <p className="text-sm text-[var(--text-muted)]">
+          <p className="mt-1 text-sm text-[var(--text-muted)]">
             {isStaffOrAdmin
-              ? "Manage customer accounts, statuses, and transaction limits"
-              : "View balances, account details, and export statements"}
+              ? "Customer accounts, statuses and transaction limits"
+              : "Balances, account details and statements"}
           </p>
         </div>
 
         {isStaffOrAdmin && (
           <button
+            type="button"
+            aria-expanded={showCreate}
             onClick={() => setShowCreate(!showCreate)}
-            className="flex items-center gap-2 rounded-2xl bg-[#FF5A1F] px-5 py-2.5 text-xs font-bold text-white shadow-lg shadow-[#FF5A1F]/25 hover:bg-[#e54e17] cursor-pointer"
+            className={showCreate ? quietButton : primaryButton}
           >
-            <Plus className="h-4 w-4" /> Open New Account
+            {!showCreate && <Plus className="h-4 w-4" strokeWidth={1.5} />}
+            {showCreate ? "Cancel" : "Open account"}
           </button>
         )}
       </div>
 
-      {/* Create Account Modal / Form */}
       {showCreate && isStaffOrAdmin && (
-        <form
-          onSubmit={handleCreateAccount}
-          className="grid grid-cols-1 gap-4 rounded-3xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 sm:grid-cols-4 items-end"
-        >
+        <form onSubmit={handleCreateAccount} className={formClass}>
           <div>
-            <label className="mb-1 block text-xs font-semibold text-[var(--text-muted)]">
-              Customer User ID
-            </label>
+            <label htmlFor="userId" className={labelClass}>Customer user ID</label>
             <input
+              id="userId"
               type="number"
               required
+              autoFocus
               value={newAccForm.userId}
-              onChange={(e) =>
-                setNewAccForm({ ...newAccForm, userId: e.target.value })
-              }
+              onChange={(e) => setNewAccForm({ ...newAccForm, userId: e.target.value })}
               placeholder="e.g. 3"
-              className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-sm"
+              className={inputClass}
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-semibold text-[var(--text-muted)]">
-              Account Type
-            </label>
+            <label htmlFor="accountType" className={labelClass}>Account type</label>
             <select
+              id="accountType"
               value={newAccForm.accountType}
               onChange={(e) =>
-                setNewAccForm({
-                  ...newAccForm,
-                  accountType: e.target.value as any,
-                })
+                setNewAccForm({ ...newAccForm, accountType: e.target.value as any })
               }
-              className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-sm"
+              className={inputClass}
             >
               <option value="savings">Savings</option>
               <option value="current">Current</option>
@@ -163,222 +212,168 @@ export default function AccountsPage() {
             </select>
           </div>
           <div>
-            <label className="mb-1 block text-xs font-semibold text-[var(--text-muted)]">
-              Initial Deposit ($)
-            </label>
+            <label htmlFor="initialDeposit" className={labelClass}>Initial deposit ($)</label>
             <input
+              id="initialDeposit"
               type="number"
               min={0}
               value={newAccForm.initialDeposit}
               onChange={(e) =>
                 setNewAccForm({ ...newAccForm, initialDeposit: e.target.value })
               }
-              className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-sm"
+              className={inputClass}
             />
           </div>
-          <button
-            type="submit"
-            className="rounded-xl bg-[#00E676] py-2.5 text-xs font-bold text-black cursor-pointer"
-          >
-            Create Account
+          <button type="submit" disabled={isCreating} className={primaryButton}>
+            {isCreating ? "Creating…" : "Create account"}
           </button>
+          {errorFor("create")}
         </form>
       )}
 
-      {/* Limit Editor for Admin */}
       {editingLimitAccId && isAdmin && (
-        <form
-          onSubmit={handleSaveLimits}
-          className="grid grid-cols-1 gap-4 rounded-3xl border border-[#FF5A1F]/40 bg-[var(--bg-surface)] p-6 sm:grid-cols-4 items-end"
-        >
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-[var(--text-muted)]">
-              Daily Transfer Limit ($)
-            </label>
-            <input
-              type="number"
-              value={limitForm.dailyTransferLimit}
-              onChange={(e) =>
-                setLimitForm({
-                  ...limitForm,
-                  dailyTransferLimit: e.target.value,
-                })
-              }
-              className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-sm"
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-[var(--text-muted)]">
-              Max Single Txn ($)
-            </label>
-            <input
-              type="number"
-              value={limitForm.maxSingleTransactionLimit}
-              onChange={(e) =>
-                setLimitForm({
-                  ...limitForm,
-                  maxSingleTransactionLimit: e.target.value,
-                })
-              }
-              className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-sm"
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-[var(--text-muted)]">
-              Min Balance ($)
-            </label>
-            <input
-              type="number"
-              value={limitForm.minBalance}
-              onChange={(e) =>
-                setLimitForm({ ...limitForm, minBalance: e.target.value })
-              }
-              className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-sm"
-            />
-          </div>
+        // key moves focus (and scroll) here when another account is picked
+        <form key={editingLimitAccId} onSubmit={handleSaveLimits} className={formClass}>
+          <h3 className="text-base font-semibold sm:col-span-4">
+            Limits for account{" "}
+            <span className="font-mono">{editingAccount?.accountNumber}</span>
+          </h3>
+          {limitFields.map(({ key, label }, i) => (
+            <div key={key}>
+              <label htmlFor={key} className={labelClass}>{label}</label>
+              <input
+                id={key}
+                type="number"
+                min={0}
+                required
+                autoFocus={i === 0}
+                value={limitForm[key]}
+                onChange={(e) => setLimitForm({ ...limitForm, [key]: e.target.value })}
+                className={inputClass}
+              />
+            </div>
+          ))}
           <div className="flex gap-2">
-            <button
-              type="submit"
-              className="flex-1 rounded-xl bg-[#FF5A1F] py-2.5 text-xs font-bold text-white cursor-pointer"
-            >
-              Save
+            <button type="submit" disabled={isSaving} className={`flex-1 ${primaryButton}`}>
+              {isSaving ? "Saving…" : "Save limits"}
             </button>
-            <button
-              type="button"
-              onClick={() => setEditingLimitAccId(null)}
-              className="rounded-xl border border-[var(--border-subtle)] px-3 py-2.5 text-xs"
-            >
+            <button type="button" onClick={() => setEditingLimitAccId(null)} className={quietButton}>
               Cancel
             </button>
           </div>
+          {errorFor("limits")}
         </form>
       )}
 
-      {/* Accounts Grid */}
-      <div className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
-        {accounts.map((acc) => (
-          <div
-            key={acc.id}
-            className="flex flex-col justify-between rounded-3xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 transition-all hover:border-[#FF5A1F]/40"
-          >
-            <div>
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#00E676]/15 text-[#00E676]">
-                    <Wallet className="h-4 w-4" />
-                  </div>
-                  <div>
-                    <span className="text-xs font-bold uppercase tracking-wider">
-                      {acc.accountType}
-                    </span>
-                    {acc.userName && (
-                      <p className="text-[11px] text-[var(--text-muted)]">
-                        {acc.userName}
-                      </p>
-                    )}
-                  </div>
-                </div>
-
-                <span
-                  className={`rounded-full px-3 py-1 text-[10px] font-bold uppercase ${
-                    acc.status === "active"
-                      ? "bg-[#00E676]/15 text-[#00E676]"
-                      : "bg-red-500/15 text-red-500"
-                  }`}
-                >
-                  {acc.status}
-                </span>
-              </div>
-
-              <div className="my-5">
-                <p className="text-3xl font-extrabold tracking-tight">
-                  ${Number(acc.balance).toLocaleString(undefined, {
-                    minimumFractionDigits: 2,
-                  })}
-                </p>
-                <p className="mt-1 font-mono text-xs text-[var(--text-muted)]">
-                  A/C: {acc.accountNumber}
-                </p>
-              </div>
-
-              <div className="space-y-1 text-[11px] text-[var(--text-muted)] border-t border-[var(--border-subtle)] pt-3">
-                <div className="flex justify-between">
-                  <span>Daily Limit:</span>
-                  <span className="font-semibold text-[var(--text-primary)]">
-                    ${Number(acc.dailyTransferLimit).toLocaleString()}
-                  </span>
-                </div>
-                <div className="flex justify-between">
-                  <span>Single Txn Limit:</span>
-                  <span className="font-semibold text-[var(--text-primary)]">
-                    ${Number(acc.maxSingleTransactionLimit).toLocaleString()}
-                  </span>
-                </div>
-                <div className="flex justify-between">
-                  <span>Min Balance:</span>
-                  <span className="font-semibold text-[var(--text-primary)]">
-                    ${Number(acc.minBalance).toLocaleString()}
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            <div className="mt-5 flex flex-wrap gap-2">
-              <button
-                onClick={() =>
-                  handleDownloadStatementCSV(acc.id, acc.accountNumber)
-                }
-                className="flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] py-2 text-xs font-semibold hover:border-[#FF5A1F] cursor-pointer"
+      {activeQuery.isLoading ? (
+        <p className="text-sm text-[var(--text-muted)]">Loading accounts…</p>
+      ) : activeQuery.isError ? (
+        <div role="alert" className="flex flex-wrap items-center gap-3">
+          <p className={`text-sm ${dangerText}`}>Couldn’t load accounts.</p>
+          <button type="button" onClick={() => activeQuery.refetch()} className={quietButton}>
+            Try again
+          </button>
+        </div>
+      ) : accounts.length === 0 ? (
+        <p className="rounded-2xl border border-[var(--border-subtle)] p-8 text-center text-sm text-[var(--text-muted)]">
+          No accounts yet
+        </p>
+      ) : (
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+          {accounts.map((acc) => {
+            const isActive = acc.status === "active";
+            return (
+              <div
+                key={acc.id}
+                className="flex flex-col justify-between rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6"
               >
-                <Download className="h-3.5 w-3.5" /> CSV Statement
-              </button>
+                <div>
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <p className="text-sm font-medium capitalize">{acc.accountType} account</p>
+                      {acc.userName && (
+                        <p className="text-xs text-[var(--text-muted)]">{acc.userName}</p>
+                      )}
+                    </div>
+                    <span
+                      className={`flex items-center gap-2 text-xs capitalize ${isActive ? successText : dangerText
+                        }`}
+                    >
+                      <span aria-hidden="true" className="h-2 w-2 rounded-full bg-current" />
+                      {acc.status}
+                    </span>
+                  </div>
 
-              {isStaffOrAdmin && (
-                <button
-                  onClick={() =>
-                    updateStatus({
-                      id: acc.id,
-                      status: acc.status === "active" ? "frozen" : "active",
-                    })
-                  }
-                  className={`flex items-center justify-center gap-1 rounded-xl px-3 py-2 text-xs font-semibold cursor-pointer ${
-                    acc.status === "active"
-                      ? "bg-red-500/15 text-red-500 hover:bg-red-500 hover:text-white"
-                      : "bg-[#00E676]/15 text-[#00E676] hover:bg-[#00E676] hover:text-black"
-                  }`}
-                >
-                  {acc.status === "active" ? (
-                    <>
-                      <Lock className="h-3.5 w-3.5" /> Freeze
-                    </>
-                  ) : (
-                    <>
-                      <Unlock className="h-3.5 w-3.5" /> Unfreeze
-                    </>
+                  <p className="mt-6 text-3xl font-medium tabular-nums tracking-tight">
+                    {money(acc.balance, 2)}
+                  </p>
+                  <p className="mt-1 font-mono text-xs text-[var(--text-muted)]">
+                    {acc.accountNumber}
+                  </p>
+
+                  <dl className="mt-6 space-y-2 border-t border-[var(--border-subtle)] pt-4 text-xs">
+                    {[
+                      ["Daily limit", acc.dailyTransferLimit],
+                      ["Single transaction limit", acc.maxSingleTransactionLimit],
+                      ["Minimum balance", acc.minBalance],
+                    ].map(([label, value]) => (
+                      <div key={String(label)} className="flex justify-between gap-3">
+                        <dt className="text-[var(--text-muted)]">{label}</dt>
+                        <dd className="tabular-nums">{money(value)}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                </div>
+
+                <div className="mt-6 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleDownloadStatementCSV(acc.id, acc.accountNumber)}
+                    className={`flex-1 whitespace-nowrap ${quietButton}`}
+                  >
+                    <Download className="h-4 w-4" strokeWidth={1.5} /> CSV statement
+                  </button>
+
+                  {isStaffOrAdmin && (
+                    <button
+                      type="button"
+                      disabled={isUpdatingStatus}
+                      onClick={() => handleToggleStatus(acc.id, acc.status)}
+                      className={`${quietButton} ${isActive ? dangerText : ""}`}
+                    >
+                      {isActive ? (
+                        <Lock className="h-4 w-4" strokeWidth={1.5} />
+                      ) : (
+                        <Unlock className="h-4 w-4" strokeWidth={1.5} />
+                      )}
+                      {isActive ? "Freeze" : "Unfreeze"}
+                    </button>
                   )}
-                </button>
-              )}
 
-              {isAdmin && (
-                <button
-                  onClick={() => {
-                    setEditingLimitAccId(acc.id);
-                    setLimitForm({
-                      dailyTransferLimit: acc.dailyTransferLimit,
-                      maxSingleTransactionLimit: acc.maxSingleTransactionLimit,
-                      minBalance: acc.minBalance,
-                    });
-                  }}
-                  className="flex items-center justify-center gap-1 rounded-xl border border-[var(--border-subtle)] px-3 py-2 text-xs font-semibold hover:border-[#FF5A1F] cursor-pointer"
-                >
-                  <Sliders className="h-3.5 w-3.5" /> Limits
-                </button>
-              )}
-            </div>
-          </div>
-        ))}
-      </div>
+                  {isAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setError(null);
+                        setEditingLimitAccId(acc.id);
+                        setLimitForm({
+                          dailyTransferLimit: acc.dailyTransferLimit,
+                          maxSingleTransactionLimit: acc.maxSingleTransactionLimit,
+                          minBalance: acc.minBalance,
+                        });
+                      }}
+                      className={quietButton}
+                    >
+                      <SlidersHorizontal className="h-4 w-4" strokeWidth={1.5} /> Limits
+                    </button>
+                  )}
+                </div>
+                {error?.at === acc.id && <div className="mt-3">{errorFor(acc.id)}</div>}
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }
-
